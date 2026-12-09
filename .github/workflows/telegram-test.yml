@@ -1,0 +1,41 @@
+name: Telegram connection test
+
+on:
+  push:
+    branches: [telegram-test]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Find chat and send test message
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -z "${TELEGRAM_BOT_TOKEN:-}" ]; then
+            echo "::error::TELEGRAM_BOT_TOKEN secret is missing"; exit 1
+          fi
+          api="https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}"
+          me=$(curl -sf "$api/getMe")
+          echo "Bot: $(echo "$me" | jq -r '.result.username')"
+          updates=$(curl -sf "$api/getUpdates?allowed_updates=%5B%22message%22,%22my_chat_member%22%5D")
+          # Prefer a group/supergroup chat, fall back to a private chat
+          chat_id=$(echo "$updates" | jq -r '
+            [.result[] | (.message.chat // .my_chat_member.chat) | select(. != null)]
+            | (map(select(.type=="group" or .type=="supergroup")) + map(select(.type=="private")))
+            | first | .id // empty')
+          chat_title=$(echo "$updates" | jq -r --arg id "$chat_id" '
+            [.result[] | (.message.chat // .my_chat_member.chat) | select(. != null) | select((.id|tostring)==$id)]
+            | first | (.title // .first_name // "")')
+          if [ -z "$chat_id" ]; then
+            echo "::error::No chat found. Send /start in the group, then re-run."; exit 1
+          fi
+          echo "Chat: $chat_title ($chat_id)"
+          text="✅ הבוט מחובר! מכאן יגיעו דוחות המניות וההתראות."
+          curl -sf "$api/sendMessage" --data-urlencode "chat_id=$chat_id" --data-urlencode "text=$text" > /dev/null
+          echo "Test message sent."
