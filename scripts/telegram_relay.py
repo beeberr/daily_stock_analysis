@@ -52,14 +52,14 @@ def send(text: str) -> None:
         time.sleep(1)
 
 
-def translate_to_hebrew(text: str) -> str:
+def translate(text: str, target: str = "Hebrew") -> str:
     key = os.environ.get("GEMINI_API_KEY", "").split(",")[0].strip()
     if not key:
         raise RuntimeError("GEMINI_API_KEY is not set")
     model = os.environ.get("TRANSLATE_MODEL") or os.environ.get("GEMINI_MODEL") or "gemini-3.6-flash"
     model = model.split("/")[-1]
     prompt = (
-        "Translate the following financial market report into clear, natural Hebrew for an Israeli "
+        f"Translate the following financial market report into clear, natural {target} for an Israeli "
         "retail investor who is learning the market. Keep ticker symbols, numbers, percentages, "
         "prices and Markdown formatting exactly as they are. Do not add or remove information. "
         "Output only the translation.\n\n" + text
@@ -82,12 +82,16 @@ def main() -> int:
     ap.add_argument("--hebrew", action="store_true", help="also send a Hebrew translation")
     ap.add_argument("--skip-english", action="store_true", help="only send the Hebrew translation")
     ap.add_argument("--header-he", default="🇮🇱 תרגום לעברית")
+    ap.add_argument("--to-english", action="store_true",
+                    help="source is not English (e.g. Chinese): translate it to English first")
     args = ap.parse_args()
 
     text = open(args.file, encoding="utf-8").read().strip()
     if not text:
         print("Nothing to send")
         return 0
+    if args.to_english:
+        text = "\n".join(translate(p, "English") for p in _chunks(text, limit=6000))
     if not args.skip_english:
         send(text)
         print("English sent")
@@ -97,7 +101,7 @@ def main() -> int:
             pieces = _chunks(text, limit=6000)
             for i, piece in enumerate(pieces, 1):
                 header = args.header_he + (f" ({i}/{len(pieces)})" if len(pieces) > 1 else "")
-                send(f"{header}\n\n{translate_to_hebrew(piece)}")
+                send(f"{header}\n\n{translate(piece)}")
             print(f"Hebrew sent ({len(pieces)} parts)")
         except Exception as exc:  # translation must not break the English delivery
             print(f"::warning::Hebrew translation failed: {exc}")

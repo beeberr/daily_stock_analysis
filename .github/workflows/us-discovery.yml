@@ -1,0 +1,53 @@
+name: US discovery scan (AlphaSift -> Telegram)
+
+on:
+  schedule:
+    - cron: '0 22 * * 1-5'   # Mon-Fri 22:00 UTC, after the US close
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: us-discovery
+  cancel-in-progress: false
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Install AlphaSift
+        env:
+          ALPHASIFT_SOURCE: ${{ vars.ALPHASIFT_SOURCE || 'git+https://github.com/beeberr/alphasift.git' }}
+        run: pip install "$ALPHASIFT_SOURCE" requests
+      - name: Screen the US market
+        env:
+          STRATEGIES: ${{ vars.DISCOVERY_STRATEGIES || 'us_momentum_quality,global_value' }}
+          MAX_OUTPUT: ${{ vars.DISCOVERY_MAX_OUTPUT || '10' }}
+        run: |
+          {
+            echo "🔎 US discovery scan — $(date -u +%F)"
+            echo "New ideas from rule-based screens. Not investment advice."
+            echo
+          } > discovery.md
+          for s in ${STRATEGIES//,/ }; do
+            echo "== $s =="
+            if out=$(alphasift screen "$s" --market us --no-llm --max-output "$MAX_OUTPUT" --explain 2>&1); then
+              printf '### Strategy: %s\n%s\n\n' "$s" "$out" >> discovery.md
+            else
+              echo "::warning::$s failed"; echo "$out" | tail -20
+            fi
+          done
+          cat discovery.md
+      - name: Send to Telegram (EN + HE)
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          TRANSLATE_MODEL: ${{ vars.TRANSLATE_MODEL }}
+        run: python scripts/telegram_relay.py --file discovery.md --to-english --hebrew
