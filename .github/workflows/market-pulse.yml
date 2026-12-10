@@ -1,0 +1,35 @@
+name: Market pulse (Telegram)
+
+on:
+  schedule:
+    - cron: '0 5 * * *'   # every day 05:00 UTC (07:00 Israel winter)
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: market-pulse
+  cancel-in-progress: false
+
+jobs:
+  pulse:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+      - name: Install
+        run: pip install yfinance requests
+      - name: Build and send
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          TRANSLATE_MODEL: ${{ vars.TRANSLATE_MODEL }}
+          MARKET_PULSE_SYMBOLS: ${{ vars.MARKET_PULSE_SYMBOLS }}
+        run: |
+          python scripts/market_pulse.py --out pulse.md
+          python scripts/telegram_relay.py --file pulse.md --hebrew

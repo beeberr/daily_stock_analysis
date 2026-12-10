@@ -1,0 +1,29 @@
+# Watchlist (one symbol per line). Lines starting with # are ignored.
+# From Stock Analysis watchlist "no2". TASE stocks (e.g. LUMI) are in the market pulse instead.
+CCC
+GPK
+AMKR
+VNT
+TSEM
+NBIX
+SOLS
+CAMT
+RMBS
+VCTR
+NVMI
+TELO
+RDAC
+# From Stock Analysis watchlist "Watchlist"
+JBLU
+SM
+ARWR
+HALO
+VCYT
+STIM
+NGEN
+YFOR
+ZYME
+GNS
+MEDS
+VWAV
+BENF
