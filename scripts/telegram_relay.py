@@ -66,7 +66,7 @@ def translate_to_hebrew(text: str) -> str:
     )
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
     for attempt in range(3):
-        r = requests.post(url, params={"key": key}, timeout=180,
+        r = requests.post(url, params={"key": key}, timeout=300,
                           json={"contents": [{"parts": [{"text": prompt}]}]})
         if r.ok:
             data = r.json()
@@ -93,8 +93,12 @@ def main() -> int:
         print("English sent")
     if args.hebrew:
         try:
-            send(f"{args.header_he}\n\n{translate_to_hebrew(text)}")
-            print("Hebrew sent")
+            # Long reports are translated piece by piece to avoid model timeouts
+            pieces = _chunks(text, limit=6000)
+            for i, piece in enumerate(pieces, 1):
+                header = args.header_he + (f" ({i}/{len(pieces)})" if len(pieces) > 1 else "")
+                send(f"{header}\n\n{translate_to_hebrew(piece)}")
+            print(f"Hebrew sent ({len(pieces)} parts)")
         except Exception as exc:  # translation must not break the English delivery
             print(f"::warning::Hebrew translation failed: {exc}")
     return 0
