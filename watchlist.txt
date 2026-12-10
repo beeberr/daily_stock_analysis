@@ -27,3 +27,13 @@ GNS
 MEDS
 VWAV
 BENF
+MRM
+ONFO
+AZIO
+SEGG
+JAGX
+CRMTQ
+ATYR
+VIVS
+XCH
+# Not supported by the analysis engine: BKK:CRSP03 (Thai DR), NRSRX (mutual fund)
