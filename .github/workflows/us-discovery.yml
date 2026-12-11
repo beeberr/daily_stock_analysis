@@ -1,8 +1,7 @@
 name: US discovery scan (AlphaSift -> Telegram)
 
 on:
-  schedule:
-    - cron: '0 22 * * 1-5'   # Mon-Fri 22:00 UTC, after the US close
+  # Fork: triggered externally via workflow_dispatch (GitHub cron does not fire on this fork)
   workflow_dispatch:
 
 permissions:
