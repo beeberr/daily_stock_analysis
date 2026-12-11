@@ -29,24 +29,18 @@ jobs:
           STRATEGIES: ${{ vars.DISCOVERY_STRATEGIES || 'us_momentum_quality,global_value' }}
           MAX_OUTPUT: ${{ vars.DISCOVERY_MAX_OUTPUT || '10' }}
         run: |
-          {
-            echo "🔎 US discovery scan — $(date -u +%F)"
-            echo "New ideas from rule-based screens. Not investment advice."
-            echo
-          } > discovery.md
+          mkdir -p raw
           for s in ${STRATEGIES//,/ }; do
             echo "== $s =="
-            if out=$(alphasift screen "$s" --market us --no-llm --max-output "$MAX_OUTPUT" --explain 2>&1); then
-              printf '### Strategy: %s\n%s\n\n' "$s" "$out" >> discovery.md
-            else
-              echo "::warning::$s failed"; echo "$out" | tail -20
+            if ! alphasift screen "$s" --market us --no-llm --max-output "$MAX_OUTPUT" --explain > "raw/$s.txt" 2>&1; then
+              echo "::warning::$s failed"; tail -20 "raw/$s.txt"
             fi
           done
-          cat discovery.md
+          python scripts/format_discovery.py --raw-dir raw --out discovery.md --top "$MAX_OUTPUT"
       - name: Send to Telegram (EN + HE)
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           TRANSLATE_MODEL: ${{ vars.TRANSLATE_MODEL }}
-        run: python scripts/telegram_relay.py --file discovery.md --to-english --hebrew
+        run: python scripts/telegram_relay.py --file discovery.md --hebrew
