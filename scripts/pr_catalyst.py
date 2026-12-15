@@ -33,11 +33,10 @@ ET_TZ = ZoneInfo("America/New_York")
 UA = {"User-Agent": "Mozilla/5.0 (pr-catalyst digest; github.com/beeberr/daily_stock_analysis)"}
 
 DEFAULT_FEEDS = (
-    "https://www.globenewswire.com/RssFeed/orgclass/1/feedTitle/"
-    "GlobeNewswire%20-%20News%20about%20Public%20Companies;"
+    "https://sitemaps.globenewswire.com/news/en/latest.xml;"
     "https://www.prnewswire.com/rss/news-releases-list.rss;"
     "https://feed.businesswire.com/rss/home/?rss=G1QFDERJXkJeEFpRWQ==;"
-    "https://www.accessnewswire.com/newsroom/rss"
+    "https://www.newswire.com/newsroom/rss/all"
 )
 
 TICKER_RE = re.compile(
@@ -117,6 +116,19 @@ def parse_feed(xml: bytes) -> list[dict]:
             "published": _parse_date(_text(it.find("pubDate")) or _text(it.find("published"))
                                      or _text(it.find("updated"))),
         })
+    # Google News sitemaps (e.g. GlobeNewswire) carry title and tickers per <url>
+    for u in root.iter("url"):
+        news = u.find("news")
+        if news is None:
+            continue
+        link = _text(u.find("loc"))
+        out.append({
+            "uid": link,
+            "title": re.sub(r"\s+", " ", _text(news.find("title"))),
+            "body": f"{_text(news.find('stock_tickers'))} {_text(news.find('keywords'))}",
+            "link": link,
+            "published": _parse_date(_text(news.find("publication_date"))),
+        })
     return out
 
 
@@ -142,13 +154,17 @@ def classify(item: dict) -> Release | None:
     return None
 
 
-def fetch_all(feeds: list[str]) -> list[dict]:
+def fetch_all(feeds: list[str], verbose: bool = False) -> list[dict]:
     items = []
     for url in feeds:
         try:
             r = requests.get(url, headers=UA, timeout=20)
             r.raise_for_status()
-            items.extend(parse_feed(r.content))
+            got = parse_feed(r.content)
+            items.extend(got)
+            if verbose:
+                tagged = sum(1 for g in got if TICKER_RE.search(f"{g['title']} {g['body']}"))
+                print(f"feed ok {url[:50]}: {len(got)} items, {tagged} with ticker")
         except Exception as exc:  # one broken feed must not stop the others
             print(f"::warning::feed failed {url[:60]}: {exc.__class__.__name__}")
     return items
@@ -256,7 +272,7 @@ def main() -> int:
     polls = 0
     while True:
         now = dt.datetime.now(dt.timezone.utc)
-        items = fetch_all(feeds)
+        items = fetch_all(feeds, verbose=polls == 0)
         polls += 1
         for it in items:
             if not it["uid"] or it["uid"] in seen:
