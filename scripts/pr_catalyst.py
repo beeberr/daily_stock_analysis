@@ -6,7 +6,7 @@ catalyst pattern (FDA, M&A, buyback, contract, partnership), drops dilutive news
 them by catalyst type and company size, then measures how the stock moved since release.
 
 Usage:
-    python scripts/pr_catalyst.py --out catalysts.md [--duration-min 50] [--interval-sec 120]
+    python scripts/pr_catalyst.py --out catalysts.md [--json catalysts.json] [--duration-min 50] [--interval-sec 120]
 
 Env (all optional):
     PR_CATALYST_FEEDS       ";"-separated RSS/Atom URLs (defaults below)
@@ -251,6 +251,26 @@ def render(rows: list[tuple[Release, str, int, dict]], window: str) -> str:
     return "\n".join(lines)
 
 
+def to_record(rel: Release, tk: str, sc: int, md: dict) -> dict:
+    """One reported row as plain data, for the append-only catalyst log."""
+    pub = rel.published.astimezone(ET_TZ)
+    return {
+        "date": pub.strftime("%Y-%m-%d"),
+        "time_et": pub.strftime("%H:%M"),
+        "ticker": tk,
+        "kind": rel.kind,
+        "soft": rel.soft,
+        "score": sc,
+        "mcap": md.get("mcap"),
+        "at_release": md.get("at_release"),
+        "high": md.get("high"),
+        "high_at": md.get("high_at"),
+        "last": md.get("last"),
+        "title": rel.title,
+        "link": rel.link,
+    }
+
+
 def load_state(path: str) -> dict:
     try:
         with open(path, encoding="utf-8") as f:
@@ -273,6 +293,7 @@ def main() -> int:
     ap.add_argument("--duration-min", type=float, default=50)
     ap.add_argument("--interval-sec", type=float, default=120)
     ap.add_argument("--lookback-min", type=float, default=90, help="ignore releases older than this")
+    ap.add_argument("--json", help="also write the reported rows as a JSON list (for the tracking log)")
     args = ap.parse_args()
 
     feeds = [f.strip() for f in (os.environ.get("PR_CATALYST_FEEDS") or DEFAULT_FEEDS).split(";") if f.strip()]
@@ -333,6 +354,9 @@ def main() -> int:
     window = f"{start.astimezone(ET_TZ):%H:%M}–{dt.datetime.now(ET_TZ):%H:%M}"
     with open(args.out, "w", encoding="utf-8") as f:
         f.write(render(rows, window) if rows else "")  # empty file -> telegram_relay sends nothing
+    if args.json:
+        with open(args.json, "w", encoding="utf-8") as f:
+            json.dump([to_record(*r) for r in rows], f, ensure_ascii=False)
     return 0
 
 

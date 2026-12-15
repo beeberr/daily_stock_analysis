@@ -10,7 +10,7 @@ on:
         default: '50'
 
 permissions:
-  contents: read
+  contents: write  # pushes the catalyst log to the catalyst-log branch
 
 concurrency:
   group: pr-catalyst
@@ -39,7 +39,7 @@ jobs:
           PR_CATALYST_MAX_MCAP: ${{ vars.PR_CATALYST_MAX_MCAP }}
           PR_CATALYST_MIN_SCORE: ${{ vars.PR_CATALYST_MIN_SCORE }}
           DURATION_MIN: ${{ github.event.inputs.duration_min || '50' }}
-        run: python scripts/pr_catalyst.py --out catalysts.md --duration-min "$DURATION_MIN"
+        run: python scripts/pr_catalyst.py --out catalysts.md --json catalysts.json --duration-min "$DURATION_MIN"
       - name: Save seen releases
         uses: actions/cache/save@v4
         with:
@@ -52,3 +52,31 @@ jobs:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           TRANSLATE_MODEL: ${{ vars.TRANSLATE_MODEL }}
         run: python scripts/telegram_relay.py --file catalysts.md --hebrew --skip-english
+      - name: Append to catalyst log (branch catalyst-log)
+        # Tracking log only: a failure here must not affect the digest above
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          n=$(python -c "import json;print(len(json.load(open('catalysts.json'))))" 2>/dev/null || echo 0)
+          if [ "$n" -eq 0 ]; then echo "Nothing to log"; exit 0; fi
+          day=$(TZ=America/New_York date +%F)
+          dir="$RUNNER_TEMP/catalyst-log"
+          mkdir -p "$dir" && cd "$dir"
+          git init -q
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          if git fetch -q --depth 1 origin catalyst-log; then
+            git checkout -q -b catalyst-log FETCH_HEAD
+          else
+            git checkout -q --orphan catalyst-log
+          fi
+          mkdir -p log
+          python -c "import json,sys;[print(json.dumps(r,ensure_ascii=False)) for r in json.load(open(sys.argv[1]))]" \
+            "$GITHUB_WORKSPACE/catalysts.json" >> "log/$day.jsonl"
+          git add log
+          git commit -qm "log: $n catalyst(s) $day"
+          git push -q origin catalyst-log
+          echo "Logged $n catalyst(s) to log/$day.jsonl"
