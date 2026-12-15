@@ -119,9 +119,12 @@ def parse_feed(xml: bytes) -> list[dict]:
     # Google News sitemaps (e.g. GlobeNewswire) carry title and tickers per <url>
     for u in root.iter("url"):
         news = u.find("news")
-        if news is None:
-            continue
         link = _text(u.find("loc"))
+        if news is None:  # plain sitemap: title from the URL slug, publish time = first seen
+            slug = link.rstrip("/").rsplit("/", 1)[-1].rsplit(".", 1)[0]
+            out.append({"uid": link, "title": slug.replace("-", " "), "body": "", "link": link,
+                        "published": None})
+            continue
         out.append({
             "uid": link,
             "title": re.sub(r"\s+", " ", _text(news.find("title"))),
@@ -144,9 +147,7 @@ def classify(item: dict) -> Release | None:
     text = f"{item['title']} {item['body']}"
     if EXCLUDE_RE.search(item["title"]):
         return None
-    tickers = list(dict.fromkeys(TICKER_RE.findall(text)))[:3]
-    if not tickers or not item["published"]:
-        return None
+    tickers = list(dict.fromkeys(TICKER_RE.findall(text)))[:3]  # may be empty: filled from the page
     for kind, base, pat in CATALYSTS:
         if pat.search(item["title"]) or (kind != "contract" and pat.search(text)):
             return Release(item["uid"], item["title"], item["link"], item["published"], tickers,
@@ -164,10 +165,25 @@ def fetch_all(feeds: list[str], verbose: bool = False) -> list[dict]:
             items.extend(got)
             if verbose:
                 tagged = sum(1 for g in got if TICKER_RE.search(f"{g['title']} {g['body']}"))
-                print(f"feed ok {url[:50]}: {len(got)} items, {tagged} with ticker")
+                print(f"feed ok {url[:50]}: {len(got)} items, {tagged} with ticker"
+                      + ("" if got else f" (starts: {r.text[:80]!r})"))
         except Exception as exc:  # one broken feed must not stop the others
             print(f"::warning::feed failed {url[:60]}: {exc.__class__.__name__}")
     return items
+
+
+def enrich_from_page(rel: Release) -> None:
+    """Releases whose feed entry has no ticker: read the release page itself."""
+    try:
+        r = requests.get(rel.link, headers=UA, timeout=20)
+        r.raise_for_status()
+        text = re.sub(r"<[^>]+>", " ", r.text[:300000])
+        text = re.sub(r"\s+", " ", text)
+        rel.tickers = list(dict.fromkeys(TICKER_RE.findall(text)))[:2]
+        rel.soft = rel.soft or bool(SOFT_RE.search(text[:20000]))
+        rel.amount_usd = rel.amount_usd or _amount(text[:20000])
+    except Exception as exc:
+        print(f"::warning::page failed {rel.link[:60]}: {exc.__class__.__name__}")
 
 
 def score(rel: Release, mcap: float | None) -> int:
@@ -270,6 +286,8 @@ def main() -> int:
     end = start + dt.timedelta(minutes=args.duration_min)
     found: dict[str, Release] = {}
     polls = 0
+    page_fetches = 0
+    seeding = "_seeded" not in seen
     while True:
         now = dt.datetime.now(dt.timezone.utc)
         items = fetch_all(feeds, verbose=polls == 0)
@@ -278,11 +296,22 @@ def main() -> int:
             if not it["uid"] or it["uid"] in seen:
                 continue
             seen[it["uid"]] = now.isoformat()
+            if seeding:  # first run ever: undated sitemap backlog must not look like fresh news
+                continue
             if it["published"] and it["published"] < now - dt.timedelta(minutes=args.lookback_min):
                 continue
+            if it["published"] is None:
+                it["published"] = now
             rel = classify(it)
             if rel:
-                found[rel.uid] = rel
+                if not rel.tickers and page_fetches < 40:
+                    page_fetches += 1
+                    enrich_from_page(rel)
+                if rel.tickers:
+                    found[rel.uid] = rel
+        if seeding:
+            seeding = False
+            seen["_seeded"] = "9999"  # never pruned
         if dt.datetime.now(dt.timezone.utc) + dt.timedelta(seconds=args.interval_sec) > end:
             break
         time.sleep(args.interval_sec)
