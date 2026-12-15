@@ -35,8 +35,7 @@ UA = {"User-Agent": "Mozilla/5.0 (pr-catalyst digest; github.com/beeberr/daily_s
 DEFAULT_FEEDS = (
     "https://sitemaps.globenewswire.com/news/en/latest.xml;"
     "https://www.prnewswire.com/rss/news-releases-list.rss;"
-    "https://feed.businesswire.com/rss/home/?rss=G1QFDERJXkJeEFpRWQ==;"
-    "https://www.newswire.com/newsroom/rss/all"
+    "https://feed.businesswire.com/rss/home/?rss=G1QFDERJXkJeEFpRWQ=="
 )
 
 TICKER_RE = re.compile(
