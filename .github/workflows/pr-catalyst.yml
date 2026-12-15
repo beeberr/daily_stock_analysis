@@ -1,0 +1,54 @@
+name: Press-release catalysts (Telegram)
+
+on:
+  # Fork: triggered externally via workflow_dispatch (GitHub cron does not fire on this fork)
+  workflow_dispatch:
+    inputs:
+      duration_min:
+        description: 'Minutes to keep polling the wires before sending the digest'
+        required: false
+        default: '50'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-catalyst
+  cancel-in-progress: false
+
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+      - name: Install
+        run: pip install yfinance requests
+      - name: Restore seen releases
+        uses: actions/cache/restore@v4
+        with:
+          path: state
+          key: pr-catalyst-${{ github.run_id }}
+          restore-keys: pr-catalyst-
+      - name: Watch the wires
+        env:
+          PR_CATALYST_FEEDS: ${{ vars.PR_CATALYST_FEEDS }}
+          PR_CATALYST_MAX_MCAP: ${{ vars.PR_CATALYST_MAX_MCAP }}
+          PR_CATALYST_MIN_SCORE: ${{ vars.PR_CATALYST_MIN_SCORE }}
+          DURATION_MIN: ${{ github.event.inputs.duration_min || '50' }}
+        run: python scripts/pr_catalyst.py --out catalysts.md --duration-min "$DURATION_MIN"
+      - name: Save seen releases
+        uses: actions/cache/save@v4
+        with:
+          path: state
+          key: pr-catalyst-${{ github.run_id }}
+      - name: Send to Telegram (Hebrew)
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          TRANSLATE_MODEL: ${{ vars.TRANSLATE_MODEL }}
+        run: python scripts/telegram_relay.py --file catalysts.md --hebrew --skip-english

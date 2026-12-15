@@ -1,0 +1,296 @@
+#!/usr/bin/env python3
+"""Fork-only: watch public press-release wires for small-cap catalysts and write an hourly digest.
+
+Polls free RSS feeds for a while, keeps releases that name a US-listed ticker and match a
+catalyst pattern (FDA, M&A, buyback, contract, partnership), drops dilutive news, scores
+them by catalyst type and company size, then measures how the stock moved since release.
+
+Usage:
+    python scripts/pr_catalyst.py --out catalysts.md [--duration-min 50] [--interval-sec 120]
+
+Env (all optional):
+    PR_CATALYST_FEEDS       ";"-separated RSS/Atom URLs (defaults below)
+    PR_CATALYST_MAX_MCAP    max market cap in USD (default 500000000)
+    PR_CATALYST_MIN_SCORE   min score to report (default 50)
+    PR_CATALYST_STATE       seen-items JSON path (default state/pr_catalyst_seen.json)
+"""
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import email.utils
+import json
+import os
+import re
+import time
+import xml.etree.ElementTree as ET
+from dataclasses import dataclass, field
+from zoneinfo import ZoneInfo
+
+import requests
+
+ET_TZ = ZoneInfo("America/New_York")
+UA = {"User-Agent": "Mozilla/5.0 (pr-catalyst digest; github.com/beeberr/daily_stock_analysis)"}
+
+DEFAULT_FEEDS = (
+    "https://www.globenewswire.com/RssFeed/orgclass/1/feedTitle/"
+    "GlobeNewswire%20-%20News%20about%20Public%20Companies;"
+    "https://www.prnewswire.com/rss/news-releases-list.rss;"
+    "https://feed.businesswire.com/rss/home/?rss=G1QFDERJXkJeEFpRWQ==;"
+    "https://www.accessnewswire.com/newsroom/rss"
+)
+
+TICKER_RE = re.compile(
+    r"(?i:\b(?:nasdaq(?:\s*(?:cm|gm|gs))?|nyse(?:\s*(?:american|mkt|arca))?|otcq[bx]|cboe))"
+    r"\s*:\s*\$?([A-Z]{1,5}(?:\.[A-Z])?)\b"
+)
+AMOUNT_RE = re.compile(r"\$\s?(\d+(?:\.\d+)?)\s*(million|billion|mm|m|b)\b", re.I)
+
+# (type, base score, pattern) — first match wins, order matters
+CATALYSTS = [
+    ("FDA", 35, re.compile(r"\bFDA\b.*\b(approv|clear|breakthrough|fast track|orphan|designation|grant)"
+                           r"|\b(approv|clear|breakthrough|fast track|orphan|designation|grant)\w*\b.*\bFDA\b", re.I)),
+    ("M&A", 30, re.compile(r"\b(acquir|acquisition|merger|merge with|to be acquired|letter of intent|"
+                           r"\bLOI\b|definitive agreement|tender offer|take[- ]private)", re.I)),
+    ("buyback", 25, re.compile(r"\b(repurchase|buyback|buy-back)\b", re.I)),
+    ("contract", 20, re.compile(r"\b(awarded|award of|contract|purchase order|supply agreement)\b", re.I)),
+    ("partnership", 15, re.compile(r"\b(partnership|collaboration|license agreement|licensing agreement|"
+                                   r"strategic alliance)\b", re.I)),
+]
+# Dilutive or negative news is skipped even if a catalyst word appears
+EXCLUDE_RE = re.compile(
+    r"\b(public offering|private placement|registered direct|at-the-market|reverse (stock )?split|"
+    r"warrant (exercise|inducement)|pricing of|proposed offering|delist|bankruptcy|class action|"
+    r"investor alert|shareholder alert|investigation)\b", re.I)
+SOFT_RE = re.compile(r"\b(non-binding|nonbinding|letter of intent|LOI|memorandum of understanding|MOU)\b", re.I)
+
+
+@dataclass
+class Release:
+    uid: str
+    title: str
+    link: str
+    published: dt.datetime
+    tickers: list[str]
+    kind: str
+    base: int
+    soft: bool
+    amount_usd: float | None
+    extra: dict = field(default_factory=dict)
+
+
+def _text(el: ET.Element | None) -> str:
+    return "".join(el.itertext()).strip() if el is not None else ""
+
+
+def _strip_ns(root: ET.Element) -> None:
+    for el in root.iter():
+        if isinstance(el.tag, str) and "}" in el.tag:
+            el.tag = el.tag.split("}", 1)[1]
+
+
+def _parse_date(s: str) -> dt.datetime | None:
+    if not s:
+        return None
+    try:
+        d = email.utils.parsedate_to_datetime(s)
+    except (TypeError, ValueError):
+        try:
+            d = dt.datetime.fromisoformat(s.replace("Z", "+00:00"))
+        except ValueError:
+            return None
+    return d if d.tzinfo else d.replace(tzinfo=dt.timezone.utc)
+
+
+def parse_feed(xml: bytes) -> list[dict]:
+    root = ET.fromstring(xml)
+    _strip_ns(root)
+    out = []
+    for it in list(root.iter("item")) + list(root.iter("entry")):
+        link = _text(it.find("link")) or (it.find("link").get("href", "") if it.find("link") is not None else "")
+        cats = " ".join(_text(c) or c.get("term", "") for c in it.findall("category"))
+        out.append({
+            "uid": _text(it.find("guid")) or _text(it.find("id")) or link,
+            "title": re.sub(r"\s+", " ", _text(it.find("title"))),
+            "body": re.sub(r"<[^>]+>", " ", _text(it.find("description")) or _text(it.find("summary"))) + " " + cats,
+            "link": link,
+            "published": _parse_date(_text(it.find("pubDate")) or _text(it.find("published"))
+                                     or _text(it.find("updated"))),
+        })
+    return out
+
+
+def _amount(text: str) -> float | None:
+    m = AMOUNT_RE.search(text)
+    if not m:
+        return None
+    mult = 1e9 if m.group(2).lower() in ("billion", "b") else 1e6
+    return float(m.group(1)) * mult
+
+
+def classify(item: dict) -> Release | None:
+    text = f"{item['title']} {item['body']}"
+    if EXCLUDE_RE.search(item["title"]):
+        return None
+    tickers = list(dict.fromkeys(TICKER_RE.findall(text)))[:3]
+    if not tickers or not item["published"]:
+        return None
+    for kind, base, pat in CATALYSTS:
+        if pat.search(item["title"]) or (kind != "contract" and pat.search(text)):
+            return Release(item["uid"], item["title"], item["link"], item["published"], tickers,
+                           kind, base, bool(SOFT_RE.search(text)), _amount(item["title"]) or _amount(text))
+    return None
+
+
+def fetch_all(feeds: list[str]) -> list[dict]:
+    items = []
+    for url in feeds:
+        try:
+            r = requests.get(url, headers=UA, timeout=20)
+            r.raise_for_status()
+            items.extend(parse_feed(r.content))
+        except Exception as exc:  # one broken feed must not stop the others
+            print(f"::warning::feed failed {url[:60]}: {exc.__class__.__name__}")
+    return items
+
+
+def score(rel: Release, mcap: float | None) -> int:
+    s = rel.base
+    if mcap:
+        s += 30 if mcap < 25e6 else 20 if mcap < 100e6 else 10 if mcap < 300e6 else 0
+        if rel.amount_usd:
+            ratio = rel.amount_usd / mcap
+            s += 25 if ratio >= 0.2 else 15 if ratio >= 0.05 else 0
+    if rel.soft:
+        s -= 10
+    return max(0, min(100, s))
+
+
+def market_data(ticker: str, since: dt.datetime) -> dict:
+    """Market cap plus price at release, high after release and last price (1-minute bars)."""
+    import yfinance as yf
+
+    t = yf.Ticker(ticker)
+    out: dict = {}
+    try:
+        out["mcap"] = float(t.fast_info["market_cap"] or 0) or None
+    except Exception:
+        out["mcap"] = None
+    try:
+        h = t.history(period="2d", interval="1m", prepost=True)
+        h = h[h.index >= since.astimezone(h.index.tz) - dt.timedelta(minutes=1)]
+        if len(h):
+            out["at_release"] = float(h["Open"].iloc[0])
+            hi_idx = h["High"].idxmax()
+            out["high"] = float(h["High"].max())
+            out["high_at"] = hi_idx.astimezone(ET_TZ).strftime("%H:%M")
+            out["last"] = float(h["Close"].iloc[-1])
+    except Exception as exc:
+        print(f"::warning::price data failed {ticker}: {exc.__class__.__name__}")
+    return out
+
+
+def _money(v: float) -> str:
+    return f"${v / 1e9:.1f}B" if v >= 1e9 else f"${v / 1e6:.1f}M"
+
+
+def _px(v: float) -> str:
+    return f"${v:.4f}" if v < 1 else f"${v:.2f}"
+
+
+def render(rows: list[tuple[Release, str, int, dict]], window: str) -> str:
+    lines = [f"⚡ *Press-release catalysts — {window} ET*",
+             "_Small caps with news; score = catalyst type + company size, not a prediction_", ""]
+    for rel, tk, sc, md in rows:
+        soft = " · non-binding" if rel.soft else ""
+        mcap = f" · mcap {_money(md['mcap'])}" if md.get("mcap") else ""
+        lines.append(f"*${tk}* {rel.kind}{soft} · score {sc}/100{mcap}")
+        lines.append(rel.title)
+        pub = rel.published.astimezone(ET_TZ).strftime("%H:%M")
+        if md.get("at_release") and md.get("high"):
+            up = (md["high"] / md["at_release"] - 1) * 100
+            now = (md["last"] / md["at_release"] - 1) * 100
+            lines.append(f"{pub} {_px(md['at_release'])} → high {_px(md['high'])} ({up:+.0f}%) at "
+                         f"{md['high_at']} · now {_px(md['last'])} ({now:+.0f}%)")
+        else:
+            lines.append(f"published {pub} ET · no price data yet")
+        lines.append(rel.link)
+        lines.append("")
+    lines.append("_Not financial advice. Small-cap spikes often fade the same day._")
+    return "\n".join(lines)
+
+
+def load_state(path: str) -> dict:
+    try:
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+def save_state(path: str, seen: dict) -> None:
+    cutoff = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=3)).isoformat()
+    seen = {k: v for k, v in seen.items() if v >= cutoff}
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(seen, f)
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--out", required=True)
+    ap.add_argument("--duration-min", type=float, default=50)
+    ap.add_argument("--interval-sec", type=float, default=120)
+    ap.add_argument("--lookback-min", type=float, default=90, help="ignore releases older than this")
+    args = ap.parse_args()
+
+    feeds = [f.strip() for f in (os.environ.get("PR_CATALYST_FEEDS") or DEFAULT_FEEDS).split(";") if f.strip()]
+    max_mcap = float(os.environ.get("PR_CATALYST_MAX_MCAP") or 500e6)
+    min_score = int(os.environ.get("PR_CATALYST_MIN_SCORE") or 50)
+    state_path = os.environ.get("PR_CATALYST_STATE") or "state/pr_catalyst_seen.json"
+    seen = load_state(state_path)
+
+    start = dt.datetime.now(dt.timezone.utc)
+    end = start + dt.timedelta(minutes=args.duration_min)
+    found: dict[str, Release] = {}
+    polls = 0
+    while True:
+        now = dt.datetime.now(dt.timezone.utc)
+        items = fetch_all(feeds)
+        polls += 1
+        for it in items:
+            if not it["uid"] or it["uid"] in seen:
+                continue
+            seen[it["uid"]] = now.isoformat()
+            if it["published"] and it["published"] < now - dt.timedelta(minutes=args.lookback_min):
+                continue
+            rel = classify(it)
+            if rel:
+                found[rel.uid] = rel
+        if dt.datetime.now(dt.timezone.utc) + dt.timedelta(seconds=args.interval_sec) > end:
+            break
+        time.sleep(args.interval_sec)
+    save_state(state_path, seen)
+    print(f"Polls: {polls}, candidate releases: {len(found)}")
+
+    rows = []
+    for rel in found.values():
+        for tk in rel.tickers:
+            md = market_data(tk, rel.published)
+            if not md.get("mcap") or md["mcap"] > max_mcap:
+                continue
+            sc = score(rel, md["mcap"])
+            if sc >= min_score:
+                rows.append((rel, tk, sc, md))
+    rows.sort(key=lambda r: (r[2], r[3].get("high", 0) / (r[3].get("at_release") or 1)), reverse=True)
+    rows = rows[:10]
+    print(f"Reported: {len(rows)}")
+
+    window = f"{start.astimezone(ET_TZ):%H:%M}–{dt.datetime.now(ET_TZ):%H:%M}"
+    with open(args.out, "w", encoding="utf-8") as f:
+        f.write(render(rows, window) if rows else "")  # empty file -> telegram_relay sends nothing
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
