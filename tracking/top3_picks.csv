@@ -5,3 +5,6 @@ date,ticker,name,screen,score,entry_price,spy_entry
 2026-12-15,BAC,Bank of America,us_momentum_quality,84,44.2100,688.5700
 2026-12-15,FIS,Fidelity National Information Se,global_value,81,23.0500,688.5700
 2026-12-15,HAL,Halliburton,us_momentum_quality,82,26.9700,688.5700
+2026-12-16,FIS,Fidelity National Information Se,global_value,81,22.9800,696.1500
+2026-12-16,PBR,Petróleo Brasileiro S.A.,global_value,79,15.1400,696.1500
+2026-12-16,WFC,Wells Fargo &,us_momentum_quality,77,74.2400,696.1500
