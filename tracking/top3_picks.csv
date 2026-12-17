@@ -8,3 +8,6 @@ date,ticker,name,screen,score,entry_price,spy_entry
 2026-12-16,FIS,Fidelity National Information Se,global_value,81,22.9800,696.1500
 2026-12-16,PBR,Petróleo Brasileiro S.A.,global_value,79,15.1400,696.1500
 2026-12-16,WFC,Wells Fargo &,us_momentum_quality,77,74.2400,696.1500
+2026-12-17,CEG,Constellation Energy,us_momentum_quality,78,268.0300,719.1400
+2026-12-17,MRP,Millrose Properties,global_value,78,22.1800,719.1400
+2026-12-17,QCOM,QUALCOMM Incorporated,us_momentum_quality,77,168.0100,719.1400
