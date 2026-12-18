@@ -11,3 +11,6 @@ date,ticker,name,screen,score,entry_price,spy_entry
 2026-12-17,CEG,Constellation Energy,us_momentum_quality,78,268.0300,719.1400
 2026-12-17,MRP,Millrose Properties,global_value,78,22.1800,719.1400
 2026-12-17,QCOM,QUALCOMM Incorporated,us_momentum_quality,77,168.0100,719.1400
+2026-12-18,C,Citigroup,us_momentum_quality,78,110.4400,727.3900
+2026-12-18,CTVA,Corteva,global_value,80,7.7300,727.3900
+2026-12-18,FIS,Fidelity National Information Se,global_value,81,24.1900,727.3900
