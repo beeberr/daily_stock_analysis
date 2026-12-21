@@ -14,3 +14,6 @@ date,ticker,name,screen,score,entry_price,spy_entry
 2026-12-18,C,Citigroup,us_momentum_quality,78,110.4400,727.3900
 2026-12-18,CTVA,Corteva,global_value,80,7.7300,727.3900
 2026-12-18,FIS,Fidelity National Information Se,global_value,81,24.1900,727.3900
+2026-12-21,CTVA,Corteva,global_value,78,7.7600,731.4800
+2026-12-21,FIS,Fidelity National Information Se,global_value,78,24.5500,731.4800
+2026-12-21,FOXA,Fox,us_momentum_quality,76,71.7600,731.4800
