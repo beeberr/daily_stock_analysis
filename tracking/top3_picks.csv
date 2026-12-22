@@ -17,3 +17,6 @@ date,ticker,name,screen,score,entry_price,spy_entry
 2026-12-21,CTVA,Corteva,global_value,78,7.7600,731.4800
 2026-12-21,FIS,Fidelity National Information Se,global_value,78,24.5500,731.4800
 2026-12-21,FOXA,Fox,us_momentum_quality,76,71.7600,731.4800
+2026-12-22,BBD,Banco Bradesco S.A.,global_value,81,2.4800,728.7000
+2026-12-22,EQT,EQT,us_momentum_quality,78,48.4000,728.7000
+2026-12-22,FIS,Fidelity National Information Se,global_value,80,24.5500,728.7000
