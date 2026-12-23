@@ -37,13 +37,13 @@ jobs:
             fi
           done
           python scripts/format_discovery.py --raw-dir raw --out discovery.md --top "$MAX_OUTPUT"
-      - name: Send to Telegram (EN + HE)
+      - name: Send to Telegram (Hebrew)
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           TRANSLATE_MODEL: ${{ vars.TRANSLATE_MODEL }}
-        run: python scripts/telegram_relay.py --file discovery.md --hebrew
+        run: python scripts/telegram_relay.py --file discovery.md --hebrew --skip-english
       - name: Top 3 of the day + tracking
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
@@ -52,7 +52,7 @@ jobs:
           TRANSLATE_MODEL: ${{ vars.TRANSLATE_MODEL }}
         run: |
           python scripts/top_picks.py --raw-dir raw --tracking tracking/top3_picks.csv --out top3.md
-          python scripts/telegram_relay.py --file top3.md --hebrew
+          python scripts/telegram_relay.py --file top3.md --hebrew --skip-english
       - name: Save tracking
         run: |
           git config user.name "github-actions[bot]"

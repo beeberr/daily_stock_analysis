@@ -103,8 +103,12 @@ def main() -> int:
                 header = args.header_he + (f" ({i}/{len(pieces)})" if len(pieces) > 1 else "")
                 send(f"{header}\n\n{translate(piece)}")
             print(f"Hebrew sent ({len(pieces)} parts)")
-        except Exception as exc:  # translation must not break the English delivery
+        except Exception as exc:  # translation must not break the delivery
             print(f"::warning::Hebrew translation failed: {exc}")
+            if args.skip_english:
+                # Hebrew-only mode: fall back to the English text so the report still arrives
+                send(text)
+                print("English sent (fallback)")
     return 0
 
 

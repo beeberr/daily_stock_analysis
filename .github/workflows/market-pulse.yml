@@ -31,4 +31,4 @@ jobs:
           MARKET_PULSE_SYMBOLS: ${{ vars.MARKET_PULSE_SYMBOLS }}
         run: |
           python scripts/market_pulse.py --out pulse.md
-          python scripts/telegram_relay.py --file pulse.md --hebrew
+          python scripts/telegram_relay.py --file pulse.md --hebrew --skip-english
