@@ -20,3 +20,6 @@ date,ticker,name,screen,score,entry_price,spy_entry
 2026-12-22,BBD,Banco Bradesco S.A.,global_value,81,2.4800,728.7000
 2026-12-22,EQT,EQT,us_momentum_quality,78,48.4000,728.7000
 2026-12-22,FIS,Fidelity National Information Se,global_value,80,24.5500,728.7000
+2026-12-23,CTVA,Corteva,global_value,79,7.6700,734.4400
+2026-12-23,FIS,Fidelity National Information Se,global_value,79,24.6000,734.4400
+2026-12-23,TECK,Teck Resources Limited,us_momentum_quality,78,48.6700,734.4400
