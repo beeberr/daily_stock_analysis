@@ -2,7 +2,7 @@
 """Fork-only: watch public press-release wires for small-cap catalysts and write an hourly digest.
 
 Polls free RSS feeds for a while, keeps releases that name a US-listed ticker and match a
-catalyst pattern (FDA, M&A, buyback, contract, partnership), drops dilutive news, scores
+catalyst pattern (FDA, M&A, buyback, contract, partnership), drops dilutive news and SPACs, scores
 them by catalyst type and company size, then measures how the stock moved since release.
 
 With --instant, every catalyst that passes the score is sent to Telegram (in Hebrew) the
@@ -71,6 +71,28 @@ EXCLUDE_RE = re.compile(
     r"warrant (exercise|inducement)|pricing of|proposed offering|delist|bankruptcy|class action|"
     r"investor alert|shareholder alert|investigation)\b", re.I)
 SOFT_RE = re.compile(r"\b(non-binding|nonbinding|letter of intent|LOI|memorandum of understanding|MOU)\b", re.I)
+# Blank-check companies (SPACs): they trade near their ~$10 trust value, so deal news barely moves them
+SPAC_NAME_RE = re.compile(r"\b(acquisition|merger|blank check)\s+(corp|corporation|company|co|inc|ltd|limited)\b"
+                          r"|\bSPAC\b", re.I)
+
+_spac_cache: dict[str, bool] = {}
+
+
+def is_spac(ticker: str) -> bool:
+    """True when the listed company's own name marks it as a SPAC (e.g. "McKinley Acquisition Corp")."""
+    if ticker not in _spac_cache:
+        name = ""
+        try:
+            import yfinance as yf
+
+            info = yf.Ticker(ticker).info or {}
+            name = f"{info.get('longName') or ''} {info.get('shortName') or ''}"
+        except Exception as exc:  # unknown name: keep the catalyst rather than drop it silently
+            print(f"::warning::name lookup failed {ticker}: {exc.__class__.__name__}")
+        _spac_cache[ticker] = bool(SPAC_NAME_RE.search(name))
+        if _spac_cache[ticker]:
+            print(f"Skipped SPAC: {ticker} ({name.strip()[:60]})")
+    return _spac_cache[ticker]
 
 
 @dataclass
@@ -326,7 +348,7 @@ def alert_now(rel: Release, max_mcap: float, min_score: int) -> None:
     """Score a fresh release right away and send each qualifying ticker to Telegram."""
     for tk in rel.tickers:
         q = quote_now(tk)
-        if not q.get("mcap") or q["mcap"] > max_mcap:
+        if not q.get("mcap") or q["mcap"] > max_mcap or is_spac(tk):
             continue
         sc = score(rel, q["mcap"])
         if sc >= min_score:
@@ -428,7 +450,7 @@ def main() -> int:
     for rel in found.values():
         for tk in rel.tickers:
             md = market_data(tk, rel.published)
-            if not md.get("mcap") or md["mcap"] > max_mcap:
+            if not md.get("mcap") or md["mcap"] > max_mcap or is_spac(tk):
                 continue
             sc = score(rel, md["mcap"])
             if sc >= min_score:
