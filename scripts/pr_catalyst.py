@@ -5,8 +5,15 @@ Polls free RSS feeds for a while, keeps releases that name a US-listed ticker an
 catalyst pattern (FDA, M&A, buyback, contract, partnership), drops dilutive news, scores
 them by catalyst type and company size, then measures how the stock moved since release.
 
+With --instant, every catalyst that passes the score is sent to Telegram (in Hebrew) the
+moment it is found, and polling goes on; the digest at the end still records how each moved.
+
 Usage:
-    python scripts/pr_catalyst.py --out catalysts.md [--json catalysts.json] [--duration-min 50] [--interval-sec 120]
+    python scripts/pr_catalyst.py --out catalysts.md [--json catalysts.json] [--duration-min 50]
+                                  [--interval-sec 120] [--instant]
+
+Instant alerts need TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID (and GEMINI_API_KEY to translate
+the headline; without it the headline stays in English).
 
 Env (all optional):
     PR_CATALYST_FEEDS       ";"-separated RSS/Atom URLs (defaults below)
@@ -30,6 +37,9 @@ from zoneinfo import ZoneInfo
 import requests
 
 ET_TZ = ZoneInfo("America/New_York")
+IL_TZ = ZoneInfo("Asia/Jerusalem")
+KIND_HE = {"FDA": "FDA", "M&A": "מיזוג / רכישה", "buyback": "רכישה עצמית של מניות",
+           "contract": "חוזה", "partnership": "שותפות"}
 UA = {"User-Agent": "Mozilla/5.0 (pr-catalyst digest; github.com/beeberr/daily_stock_analysis)"}
 
 DEFAULT_FEEDS = (
@@ -251,6 +261,78 @@ def render(rows: list[tuple[Release, str, int, dict]], window: str) -> str:
     return "\n".join(lines)
 
 
+def quote_now(ticker: str) -> dict:
+    """Market cap, latest price (extended hours included) and previous close, for an instant alert."""
+    import yfinance as yf
+
+    t = yf.Ticker(ticker)
+    out: dict = {}
+    try:
+        fi = t.fast_info
+        out["mcap"] = float(fi["market_cap"] or 0) or None
+        out["prev_close"] = float(fi["previous_close"] or 0) or None
+        out["last"] = float(fi["last_price"] or 0) or None
+    except Exception:
+        out.setdefault("mcap", None)
+    try:
+        h = t.history(period="1d", interval="1m", prepost=True)
+        if len(h):
+            out["last"] = float(h["Close"].iloc[-1])
+            out["last_at"] = h.index[-1].astimezone(ET_TZ).strftime("%H:%M")
+    except Exception as exc:
+        print(f"::warning::live price failed {ticker}: {exc.__class__.__name__}")
+    return out
+
+
+def render_instant(rel: Release, tk: str, sc: int, q: dict, headline: str) -> str:
+    """One catalyst as a short Hebrew Telegram message, sent the moment it is found."""
+    pub = rel.published
+    soft = " · לא מחייב" if rel.soft else ""
+    mcap = f" · שווי שוק {_money(q['mcap'])}" if q.get("mcap") else ""
+    lines = [f"⚡ *קטליסט חדש: ${tk}*",
+             f"{KIND_HE.get(rel.kind, rel.kind)}{soft} · ציון {sc}/100{mcap}",
+             headline,
+             f"פורסם {pub.astimezone(ET_TZ):%H:%M} ET ({pub.astimezone(IL_TZ):%H:%M} שעון ישראל)"]
+    if q.get("last"):
+        price = f"מחיר עכשיו {_px(q['last'])}"
+        if q.get("last_at"):
+            price += f" ({q['last_at']} ET)"
+        if q.get("prev_close"):
+            price += f" · {(q['last'] / q['prev_close'] - 1) * 100:+.1f}% מהסגירה הקודמת"
+        lines.append(price)
+    else:
+        lines.append("אין עדיין נתוני מחיר")
+    lines += [rel.link, "", "_לא ייעוץ פיננסי. זינוקים במניות קטנות נוטים לדעוך באותו יום._"]
+    return "\n".join(lines)
+
+
+def send_instant(rel: Release, tk: str, sc: int, q: dict) -> None:
+    """Translate the headline (fast, one try) and send; a failure here must not stop the polling."""
+    import telegram_relay
+
+    headline = rel.title
+    try:
+        headline = telegram_relay.translate(rel.title, timeout=20, attempts=1).strip() or rel.title
+    except Exception as exc:
+        print(f"::warning::headline translation failed for {tk}: {exc.__class__.__name__}")
+    try:
+        telegram_relay.send(render_instant(rel, tk, sc, q, headline))
+        print(f"Instant alert sent: {tk} (score {sc})")
+    except Exception as exc:
+        print(f"::warning::instant alert failed for {tk}: {exc.__class__.__name__}")
+
+
+def alert_now(rel: Release, max_mcap: float, min_score: int) -> None:
+    """Score a fresh release right away and send each qualifying ticker to Telegram."""
+    for tk in rel.tickers:
+        q = quote_now(tk)
+        if not q.get("mcap") or q["mcap"] > max_mcap:
+            continue
+        sc = score(rel, q["mcap"])
+        if sc >= min_score:
+            send_instant(rel, tk, sc, q)
+
+
 def to_record(rel: Release, tk: str, sc: int, md: dict) -> dict:
     """One reported row as plain data, for the append-only catalyst log."""
     pub = rel.published.astimezone(ET_TZ)
@@ -294,6 +376,8 @@ def main() -> int:
     ap.add_argument("--interval-sec", type=float, default=120)
     ap.add_argument("--lookback-min", type=float, default=90, help="ignore releases older than this")
     ap.add_argument("--json", help="also write the reported rows as a JSON list (for the tracking log)")
+    ap.add_argument("--instant", action="store_true",
+                    help="send each catalyst to Telegram as soon as it is found, then keep polling")
     args = ap.parse_args()
 
     feeds = [f.strip() for f in (os.environ.get("PR_CATALYST_FEEDS") or DEFAULT_FEEDS).split(";") if f.strip()]
@@ -329,6 +413,8 @@ def main() -> int:
                     enrich_from_page(rel)
                 if rel.tickers:
                     found[rel.uid] = rel
+                    if args.instant:
+                        alert_now(rel, max_mcap, min_score)
         if seeding:
             seeding = False
             seen["_seeded"] = "9999"  # never pruned

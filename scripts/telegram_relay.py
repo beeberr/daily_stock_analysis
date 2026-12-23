@@ -52,7 +52,7 @@ def send(text: str) -> None:
         time.sleep(1)
 
 
-def translate(text: str, target: str = "Hebrew") -> str:
+def translate(text: str, target: str = "Hebrew", timeout: float = 300, attempts: int = 3) -> str:
     key = os.environ.get("GEMINI_API_KEY", "").split(",")[0].strip()
     if not key:
         raise RuntimeError("GEMINI_API_KEY is not set")
@@ -65,13 +65,14 @@ def translate(text: str, target: str = "Hebrew") -> str:
         "Output only the translation.\n\n" + text
     )
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
-    for attempt in range(3):
-        r = requests.post(url, params={"key": key}, timeout=300,
+    for attempt in range(attempts):
+        r = requests.post(url, params={"key": key}, timeout=timeout,
                           json={"contents": [{"parts": [{"text": prompt}]}]})
         if r.ok:
             data = r.json()
             return "".join(p.get("text", "") for p in data["candidates"][0]["content"]["parts"])
-        time.sleep(10 * (attempt + 1))
+        if attempt + 1 < attempts:
+            time.sleep(10 * (attempt + 1))
     r.raise_for_status()
     return ""
 

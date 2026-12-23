@@ -39,13 +39,18 @@ jobs:
           PR_CATALYST_MAX_MCAP: ${{ vars.PR_CATALYST_MAX_MCAP }}
           PR_CATALYST_MIN_SCORE: ${{ vars.PR_CATALYST_MIN_SCORE }}
           DURATION_MIN: ${{ github.event.inputs.duration_min || '50' }}
-        run: python scripts/pr_catalyst.py --out catalysts.md --json catalysts.json --duration-min "$DURATION_MIN"
+          # Instant alerts: each catalyst is sent the moment it is found
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          TRANSLATE_MODEL: ${{ vars.TRANSLATE_MODEL }}
+        run: python scripts/pr_catalyst.py --out catalysts.md --json catalysts.json --duration-min "$DURATION_MIN" --instant
       - name: Save seen releases
         uses: actions/cache/save@v4
         with:
           path: state
           key: pr-catalyst-${{ github.run_id }}
-      - name: Send to Telegram (Hebrew)
+      - name: Send the end-of-run summary to Telegram (Hebrew)
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
