@@ -23,3 +23,6 @@ date,ticker,name,screen,score,entry_price,spy_entry
 2026-12-23,CTVA,Corteva,global_value,79,7.6700,734.4400
 2026-12-23,FIS,Fidelity National Information Se,global_value,79,24.6000,734.4400
 2026-12-23,TECK,Teck Resources Limited,us_momentum_quality,78,48.6700,734.4400
+2026-12-24,FIS,Fidelity National Information Se,global_value,77,25.0100,740.2300
+2026-12-24,GNRC,Generac Holdings,us_momentum_quality,76,239.5500,740.2300
+2026-12-24,PBF,PBF Energy,global_value,78,60.9200,740.2300
