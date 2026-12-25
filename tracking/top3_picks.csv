@@ -26,3 +26,6 @@ date,ticker,name,screen,score,entry_price,spy_entry
 2026-12-24,FIS,Fidelity National Information Se,global_value,77,25.0100,740.2300
 2026-12-24,GNRC,Generac Holdings,us_momentum_quality,76,239.5500,740.2300
 2026-12-24,PBF,PBF Energy,global_value,78,60.9200,740.2300
+2026-12-25,FIS,Fidelity National Information Se,global_value,78,25.0100,740.2300
+2026-12-25,GNRC,Generac Holdings,us_momentum_quality,76,239.5500,740.2300
+2026-12-25,PBF,PBF Energy,global_value,78,60.9200,740.2300
